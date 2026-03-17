@@ -1,0 +1,21 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1024" height="1024" rx="220" fill="#0A0A0C"/>
+  <rect x="112" y="112" width="800" height="800" rx="160" fill="url(#paint0_linear_1_2)"/>
+  <path d="M512 300L350 700H674L512 300Z" fill="white" fill-opacity="0.1"/>
+  <path d="M512 250L250 850L512 750L774 850L512 250Z" fill="white"/>
+  <circle cx="512" cy="512" r="150" stroke="white" stroke-opacity="0.2" stroke-width="40"/>
+  <g filter="url(#filter0_f_1_2)">
+    <circle cx="512" cy="512" r="80" fill="#6366F1"/>
+  </g>
+  <defs>
+    <filter id="filter0_f_1_2" x="382" y="382" width="260" height="260" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+      <feGaussianBlur stdDeviation="25" result="effect1_foregroundBlur_1_2"/>
+    </filter>
+    <linearGradient id="paint0_linear_1_2" x1="112" y1="112" x2="912" y2="912" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#A855F7"/>
+    </linearGradient>
+  </defs>
+</svg>
