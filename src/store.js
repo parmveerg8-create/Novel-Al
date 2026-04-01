@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 
 /**
  * Story Engine Store v7.5 - Dynamic Timeline Geometry
@@ -48,14 +49,36 @@ export const useStore = create((set, get) => ({
                 invoke('get_project_metadata', { id: 1 })
             ]);
 
-            // Mirror Recovery: If something exists in draft but not in DB (or DB is empty)
-            const phantomDraft = localStorage.getItem('aetheris-mirror-draft');
+            // Mirror Recovery: If something exists in draft but not in DB
+            const phantomDraft = await invoke('get_setting', { key: 'aetheris-mirror-draft' });
             if (phantomDraft) {
-                const { id, content, timestamp } = JSON.parse(phantomDraft);
-                console.log(`[Store] Neural reconstitution: Recovery draft found for ID ${id}`);
-                set(s => ({
-                    chapters: s.chapters.map(c => String(c.id) === String(id) ? { ...c, content } : c)
-                }));
+                try {
+                    const { id, content, timestamp } = JSON.parse(phantomDraft);
+                    console.log(`[Store] Neural reconstitution: Recovery draft found for ID ${id}`);
+                    set(s => ({
+                        chapters: s.chapters.map(c => String(c.id) === String(id) ? { ...c, content } : c)
+                    }));
+                } catch (e) {
+                    console.error("[Store] Draft parse failure:", e);
+                }
+            }
+            
+            // Load Settings
+            const savedAetherisSettings = await invoke('get_setting', { key: 'aetheris-settings' });
+            if (savedAetherisSettings) {
+                try {
+                    const parsed = JSON.parse(savedAetherisSettings);
+                    set({ aetherisSettings: parsed });
+                    
+                    // Sync keys to Neural Engine
+                    import('./core/ai/manager').then(({ aiManager }) => {
+                        if (parsed.openaiApiKey) aiManager.setApiKey(parsed.openaiApiKey, 'openai');
+                        if (parsed.geminiApiKey) aiManager.setApiKey(parsed.geminiApiKey, 'gemini');
+                        if (parsed.provider) aiManager.setProvider(parsed.provider);
+                    }).catch(console.error);
+                } catch (e) {
+                    console.error("[Store] Settings parse failure:", e);
+                }
             }
 
             if (meta) {
@@ -70,13 +93,14 @@ export const useStore = create((set, get) => ({
                     }
                 });
             }
-            const savedSize = localStorage.getItem('aetheris-font-size');
+            
+            const savedSize = await invoke('get_setting', { key: 'aetheris-font-size' });
             if (savedSize) set({ fontSize: parseInt(savedSize) });
 
-            const savedTab = localStorage.getItem('aetheris-active-tab');
+            const savedTab = await invoke('get_setting', { key: 'aetheris-active-tab' });
             if (savedTab) set({ activeTab: savedTab });
 
-            const savedChapter = localStorage.getItem('aetheris-current-chapter');
+            const savedChapter = await invoke('get_setting', { key: 'aetheris-current-chapter' });
             if (savedChapter && get().chapters.some(c => String(c.id) === String(savedChapter))) {
                 set({ currentChapterId: String(savedChapter) });
             }
@@ -89,6 +113,14 @@ export const useStore = create((set, get) => ({
                 }
             };
 
+            // iOS-native: UIApplicationDidEnterBackground (reliable in WKWebView)
+            // Rust emits this event via NSNotificationCenter before OS suspends the process.
+            listen('app-did-enter-background', () => {
+                console.log('[Store] iOS background signal received — flushing to SQLite.');
+                get().forceSave();
+            }).catch(console.error);
+
+            // Web-level fallbacks (work on desktop / macOS, less reliable on iOS)
             window.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushStore(); });
             window.addEventListener('pagehide', flushStore);
             window.addEventListener('blur', flushStore);
@@ -100,11 +132,42 @@ export const useStore = create((set, get) => ({
         }
     },
 
-    setFontSize: (size) => {
+    setFontSize: async (size) => {
         const newSize = Math.max(12, Math.min(48, size));
         set({ fontSize: newSize });
-        localStorage.setItem('aetheris-font-size', newSize.toString());
+        await invoke('set_setting', { key: 'aetheris-font-size', value: newSize.toString() });
     },
+
+    setAiProvider: async (provider) => {
+        const updated = { ...get().aetherisSettings, provider };
+        set({ aetherisSettings: updated });
+        await invoke('set_setting', { key: 'aetheris-settings', value: JSON.stringify(updated) });
+        
+        // Immediate sync to Neural Engine
+        import('./core/ai/manager').then(({ aiManager }) => {
+            aiManager.setProvider(provider);
+        }).catch(console.error);
+    },
+
+    setApiKey: async (key, provider = 'openai') => {
+        const updated = { ...get().aetherisSettings };
+        if (provider === 'openai') updated.openaiApiKey = key;
+        if (provider === 'gemini') updated.geminiApiKey = key;
+        set({ aetherisSettings: updated });
+        await invoke('set_setting', { key: 'aetheris-settings', value: JSON.stringify(updated) });
+
+        // Immediate sync to Neural Engine
+        import('./core/ai/manager').then(({ aiManager }) => {
+            aiManager.setApiKey(key, provider);
+        }).catch(console.error);
+    },
+
+    updateAetherisSettings: async (updates) => {
+        const updated = { ...get().aetherisSettings, ...updates };
+        set({ aetherisSettings: updated });
+        await invoke('set_setting', { key: 'aetheris-settings', value: JSON.stringify(updated) });
+    },
+
 
     // --- Chapter Matrix ---
     loadChapters: async () => {
@@ -132,7 +195,7 @@ export const useStore = create((set, get) => ({
                 activeTab: 'editor',
                 isSaving: false
             }));
-            localStorage.setItem('aetheris-current-chapter', idStr);
+            await invoke('set_setting', { key: 'aetheris-current-chapter', value: idStr });
         } catch (e) {
             console.error("[Store] Add Chapter fail:", e);
             const tempId = `temp-${Date.now()}`;
@@ -148,14 +211,14 @@ export const useStore = create((set, get) => ({
     setActiveTab: async (tab) => {
         if (get().hasUnsavedChanges) await get().forceSave();
         set({ activeTab: tab });
-        localStorage.setItem('aetheris-active-tab', tab);
+        await invoke('set_setting', { key: 'aetheris-active-tab', value: tab });
     },
 
     setCurrentChapterId: async (id) => {
         if (get().hasUnsavedChanges) await get().forceSave();
         const idStr = String(id);
         set({ currentChapterId: idStr, activeTab: 'editor' });
-        localStorage.setItem('aetheris-current-chapter', idStr);
+        await invoke('set_setting', { key: 'aetheris-current-chapter', value: idStr });
     },
 
     // Debounce timer for auto-save
@@ -189,12 +252,15 @@ export const useStore = create((set, get) => ({
             hasUnsavedChanges: true
         }));
 
-        // Mirror Sync (LocalStorage fallback for mobile safety)
-        localStorage.setItem('aetheris-mirror-draft', JSON.stringify({
-            id,
-            content,
-            timestamp: Date.now()
-        }));
+        // Mirror Sync (SQLite fallback for mobile safety)
+        invoke('set_setting', { 
+            key: 'aetheris-mirror-draft', 
+            value: JSON.stringify({
+                id,
+                content,
+                timestamp: Date.now()
+            })
+        }).catch(e => console.error("[Store] Mirror sync fail:", e));
 
         if (get()._saveTimeout) clearTimeout(get()._saveTimeout);
         const timeout = setTimeout(async () => {
@@ -207,7 +273,7 @@ export const useStore = create((set, get) => ({
                         lastSaved: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                     });
                     // Clear mirror on successful DB sync
-                    localStorage.removeItem('aetheris-mirror-draft');
+                    await invoke('set_setting', { key: 'aetheris-mirror-draft', value: '' });
                 } catch (e) {
                     console.error("[Store] Auto-save fail:", e);
                 } finally {
